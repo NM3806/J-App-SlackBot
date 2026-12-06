@@ -160,14 +160,19 @@ class MemoryCompactor:
                 "DELETE FROM applications WHERE created_at < ? AND status IN ('discovered', 'rejected', 'archived')",
                 (cutoff,),
             )
-            conn.execute(
-                "UPDATE style_feedback SET compacted = 1 WHERE created_at < ?",
-                (cutoff,),
-            )
 
         self._write_tracker(apps)
         self._write_qa_bank(qas)
         self._write_style_deltas(feedbacks)
+
+        if feedbacks:
+            ids = [r["id"] for r in feedbacks]
+            placeholders = ",".join("?" for _ in ids)
+            with self._connect() as conn:
+                conn.execute(
+                    f"UPDATE style_feedback SET compacted = 1 WHERE id IN ({placeholders})",
+                    ids,
+                )
 
     def _write_tracker(self, rows: list[sqlite3.Row]) -> None:
         lines = [
