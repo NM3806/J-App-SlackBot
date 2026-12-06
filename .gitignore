@@ -1,0 +1,9 @@
+config/vault.json
+memory/*.db
+.env
+venv/
+__pycache__/
+*.pyc
+credentials.json
+token.json
+

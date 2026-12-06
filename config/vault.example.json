@@ -1,0 +1,15 @@
+{
+  "full_name": "Jane Doe",
+  "emails": [
+    "jane.doe@example.com",
+    "jane.alt@example.com"
+  ],
+  "phone": "+1-555-010-9999",
+  "address": "123 Main Street, City, State",
+  "pin_code": "100001",
+  "linkedin": "https://linkedin.com/in/janedoe",
+  "github": "https://github.com/janedoe",
+  "portfolio": "https://janedoe.dev",
+  "leetcode": "https://leetcode.com/u/janedoe"
+}
+
