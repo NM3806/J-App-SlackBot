@@ -22,7 +22,7 @@ class JobScraper:
         results_wanted: int = 10,
         site_names: list[str] | None = None,
     ) -> list[dict]:
-        sites = site_names or ["indeed", "linkedin", "glassdoor"]
+        sites = site_names or ["indeed", "glassdoor"]
         df = scrape_jobs(
             site_name=sites,
             search_term=role,

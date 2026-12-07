@@ -1,5 +1,6 @@
 config/vault.json
 persona/master_resume.md
+persona/resume.pdf
 memory/*.db
 .env
 venv/

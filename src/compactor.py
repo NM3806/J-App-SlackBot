@@ -35,6 +35,9 @@ class MemoryCompactor:
                     url TEXT DEFAULT '',
                     source TEXT DEFAULT '',
                     status TEXT DEFAULT 'discovered',
+                    recipient TEXT DEFAULT '',
+                    subject TEXT DEFAULT '',
+                    draft_body TEXT DEFAULT '',
                     applied_at TEXT DEFAULT '',
                     created_at TEXT NOT NULL
                 );
@@ -55,6 +58,10 @@ class MemoryCompactor:
                 );
                 """
             )
+            cols = {r["name"] for r in conn.execute("PRAGMA table_info(applications)").fetchall()}
+            for col in ("recipient", "subject", "draft_body"):
+                if col not in cols:
+                    conn.execute(f"ALTER TABLE applications ADD COLUMN {col} TEXT DEFAULT ''")
 
     def _now_iso(self) -> str:
         return datetime.now(timezone.utc).isoformat()
@@ -90,6 +97,38 @@ class MemoryCompactor:
                     "UPDATE applications SET status = ? WHERE id = ?",
                     (status, app_id),
                 )
+
+    def save_draft(
+        self,
+        app_id: int,
+        recipient: str,
+        subject: str,
+        draft_body: str,
+    ) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE applications
+                SET recipient = ?, subject = ?, draft_body = ?, status = 'drafted'
+                WHERE id = ?
+                """,
+                (recipient, subject, draft_body, app_id),
+            )
+
+    def get_application(self, app_id: int) -> dict | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM applications WHERE id = ?",
+                (app_id,),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def get_status_counts(self) -> dict[str, int]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT status, COUNT(*) AS cnt FROM applications GROUP BY status"
+            ).fetchall()
+            return {r["status"]: r["cnt"] for r in rows}
 
     def log_qa(self, question: str, answer: str, company: str = "") -> int:
         with self._connect() as conn:
@@ -136,7 +175,11 @@ class MemoryCompactor:
                 ORDER BY created_at DESC
                 LIMIT 100
                 """
-            ).fetchall()
+            )
+            cols = {r["name"] for r in conn.execute("PRAGMA table_info(applications)").fetchall()}
+            for col in ("recipient", "subject", "draft_body"):
+                if col not in cols:
+                    conn.execute(f"ALTER TABLE applications ADD COLUMN {col} TEXT DEFAULT ''").fetchall()
 
             qas = conn.execute(
                 """
@@ -145,7 +188,11 @@ class MemoryCompactor:
                 ORDER BY approved_at DESC
                 LIMIT 50
                 """
-            ).fetchall()
+            )
+            cols = {r["name"] for r in conn.execute("PRAGMA table_info(applications)").fetchall()}
+            for col in ("recipient", "subject", "draft_body"):
+                if col not in cols:
+                    conn.execute(f"ALTER TABLE applications ADD COLUMN {col} TEXT DEFAULT ''").fetchall()
 
             feedbacks = conn.execute(
                 """
@@ -154,7 +201,11 @@ class MemoryCompactor:
                 WHERE compacted = 0
                 ORDER BY created_at ASC
                 """
-            ).fetchall()
+            )
+            cols = {r["name"] for r in conn.execute("PRAGMA table_info(applications)").fetchall()}
+            for col in ("recipient", "subject", "draft_body"):
+                if col not in cols:
+                    conn.execute(f"ALTER TABLE applications ADD COLUMN {col} TEXT DEFAULT ''").fetchall()
 
             conn.execute(
                 "DELETE FROM applications WHERE created_at < ? AND status IN ('discovered', 'rejected', 'archived')",

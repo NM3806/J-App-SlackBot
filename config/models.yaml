@@ -4,15 +4,15 @@ timeout: 30
 
 fallback_chain:
   - name: gemini
-    model: gemini/gemini-2.5-flash
+    model: gemini/gemini-3.5-flash-lite
     api_key_env: GEMINI_API_KEY
   - name: groq
-    model: groq/llama-3.3-70b-versatile
+    model: groq/openai/gpt-oss-120b
     api_key_env: GROQ_API_KEY
   # - name: cerebras
   #   model: cerebras/llama-3.3-70b
   #   api_key_env: CEREBRAS_API_KEY
   - name: openrouter
-    model: openrouter/meta-llama/llama-3.3-70b-instruct:free
+    model: openrouter/openrouter/free
     api_key_env: OPENROUTER_API_KEY
 
