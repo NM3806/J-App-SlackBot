@@ -9,9 +9,9 @@ fallback_chain:
   - name: groq
     model: groq/llama-3.3-70b-versatile
     api_key_env: GROQ_API_KEY
-  - name: cerebras
-    model: cerebras/llama-3.3-70b
-    api_key_env: CEREBRAS_API_KEY
+  # - name: cerebras
+  #   model: cerebras/llama-3.3-70b
+  #   api_key_env: CEREBRAS_API_KEY
   - name: openrouter
     model: openrouter/meta-llama/llama-3.3-70b-instruct:free
     api_key_env: OPENROUTER_API_KEY

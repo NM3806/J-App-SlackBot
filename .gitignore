@@ -1,4 +1,5 @@
 config/vault.json
+persona/master_resume.md
 memory/*.db
 .env
 venv/
@@ -6,4 +7,3 @@ __pycache__/
 *.pyc
 credentials.json
 token.json
-

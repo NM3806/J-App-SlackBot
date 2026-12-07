@@ -18,7 +18,6 @@ Create `.env` with:
 - `SLACK_APP_TOKEN`
 - `GEMINI_API_KEY`
 - `GROQ_API_KEY`
-- `CEREBRAS_API_KEY`
 - `OPENROUTER_API_KEY`
 - `TAVILY_API_KEY` or `SERPER_API_KEY`
 
@@ -33,7 +32,7 @@ python -m src.bot_slack
 ```
 .
 ├── config/
-│   ├── models.yaml           # litellm fallback chain (Gemini -> Groq -> Cerebras -> OpenRouter)
+│   ├── models.yaml           # litellm fallback chain (Gemini -> Groq -> OpenRouter)
 │   ├── vault.example.json    # PII vault template
 │   └── vault.json            # local PII values (gitignored)
 ├── memory/
@@ -42,7 +41,7 @@ python -m src.bot_slack
 │   ├── approved_qa_bank.md
 │   └── style_deltas.md
 ├── persona/
-│   ├── master_resume.md
+│   ├── master_resume.md      # local resume with PII (gitignored)
 │   ├── projects_deep_dive.md
 │   ├── style_guide.md
 │   └── ideologies.md
