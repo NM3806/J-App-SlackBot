@@ -75,16 +75,70 @@ def _load_persona() -> str:
     return "\n\n".join(parts)
 
 
-def _draft_email(to: str, subject: str, context: str) -> str:
+PERSONAL_EMAIL_DOMAINS = {
+    "gmail.com",
+    "yahoo.com",
+    "outlook.com",
+    "hotmail.com",
+    "icloud.com",
+    "proton.me",
+    "protonmail.com",
+}
+
+
+def _clean_subject(subject: str) -> str:
+    cleaned = re.sub(r"^(?:subject\s*:\s*)+", "", subject.strip(), flags=re.IGNORECASE)
+    cleaned = re.sub(r"[*_`#]+", "", cleaned).replace("\r", " ").replace("\n", " ")
+    return cleaned.strip()
+
+
+def _company_url_from_email(email: str) -> str:
+    if "@" not in email:
+        return ""
+    domain = email.split("@", 1)[1].strip().lower()
+    if not domain or domain in PERSONAL_EMAIL_DOMAINS:
+        return ""
+    return f"https://{domain}"
+
+
+def _load_style_deltas() -> str:
+    path = Path("memory") / "style_deltas.md"
+    return path.read_text(encoding="utf-8").strip() if path.exists() else ""
+
+
+def _parse_json_response(raw: str) -> dict:
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip(), flags=re.DOTALL).strip()
+    return json.loads(cleaned)
+
+
+def _draft_email(
+    to: str,
+    subject_hint: str,
+    context: str,
+    site_context: str = "",
+) -> tuple[str, str]:
     persona = _load_persona()
-    memory = compactor.get_recent_context()
+    style_deltas = _load_style_deltas()
     prompt = (
-        "Write a concise, high-signal job application email following the style guide.\n\n"
-        f"Persona:\n{persona}\n\n"
-        f"Memory:\n{memory}\n\n"
-        f"Recipient: {to}\nSubject: {subject}\nContext: {context}"
+        "Draft a tailored job application email strictly following the 6-block email template "
+        "in the style guide. Never mention any other company outside the target company. "
+        'Return ONLY valid JSON: {"subject": "<Role> - <Full Name>", "body": "..."}. '
+        "Do not put 'Subject:' or markdown in the subject field.\n\n"
+        f"Persona & Style Guide:\n{persona}\n\n"
+        f"Style Deltas:\n{style_deltas}\n\n"
+        f"Recipient: {to}\n"
+        f"Role / Subject Hint: {subject_hint}\n"
+        f"Job Context: {context}\n"
+        f"Live Company Site Context:\n{site_context or 'None'}"
     )
-    return router.complete([{"role": "user", "content": prompt}], scrub_pii=True)
+    raw = router.complete([{"role": "user", "content": prompt}], scrub_pii=True).strip()
+    try:
+        data = _parse_json_response(raw)
+        clean_subj = _clean_subject(str(data.get("subject") or subject_hint))
+        body = str(data.get("body") or raw).strip()
+        return clean_subj, body
+    except Exception:
+        return _clean_subject(subject_hint), raw
 
 
 def _draft_from_url(url: str, notes: str = "") -> dict:
@@ -92,28 +146,29 @@ def _draft_from_url(url: str, notes: str = "") -> dict:
     emails = re.findall(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", jd_text)
     found_email = emails[0] if emails else "set-recipient@company.com"
     persona = _load_persona()
-    memory = compactor.get_recent_context()
+    style_deltas = _load_style_deltas()
     prompt = (
-        "Extract job details from the posting below and write a concise, tailored application email "
-        "following the style guide. Return ONLY valid JSON with keys: "
-        '{"company": "", "role": "", "recipient": "", "subject": "", "body": ""}. '
+        "Extract job details from the posting below and write a tailored application email "
+        "strictly following the 6-block email template in the style guide. "
+        "Never mention any other company outside the target company. "
+        'Return ONLY valid JSON: {"company": "", "role": "", "recipient": "", "subject": "<Role> - <Full Name>", "body": ""}. '
+        "Do not put 'Subject:' or markdown in the subject field. "
         f'If no recipient email is in the posting, set "recipient" to "{found_email}".\n\n'
-        f"Persona:\n{persona}\n\n"
-        f"Memory:\n{memory}\n\n"
+        f"Persona & Style Guide:\n{persona}\n\n"
+        f"Style Deltas:\n{style_deltas}\n\n"
         f"Extra Notes: {notes}\n"
         f"Job URL: {url}\n"
         f"Job Posting Content:\n{jd_text}"
     )
     raw = router.complete([{"role": "user", "content": prompt}], scrub_pii=True).strip()
-    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.DOTALL).strip()
     try:
-        data = json.loads(cleaned)
+        data = _parse_json_response(raw)
         return {
             "company": str(data.get("company") or "Unknown"),
             "role": str(data.get("role") or "Role"),
             "recipient": str(data.get("recipient") or found_email),
-            "subject": str(data.get("subject") or "Job Application"),
-            "body": str(data.get("body") or raw),
+            "subject": _clean_subject(str(data.get("subject") or "Job Application")),
+            "body": str(data.get("body") or raw).strip(),
         }
     except Exception:
         return {
@@ -282,8 +337,11 @@ def handle_draft(ack, respond, say, command, client):
             respond("Usage: `/draft <url>` or `/draft recipient@example.com | Subject | Context`")
             return
 
-        to, subject, context = parts[0], parts[1], " | ".join(parts[2:])
-        body = _draft_email(to, subject, context)
+        to, subject_hint, context = parts[0], parts[1], " | ".join(parts[2:])
+        url_match = re.search(r"https?://\S+", context)
+        site_url = url_match.group(0) if url_match else _company_url_from_email(to)
+        site_context = _crawl_context(site_url, "") if site_url else ""
+        subject, body = _draft_email(to, subject_hint, context, site_context=site_context)
         app_id = compactor.log_application(company=to, role=subject, source="email", status="drafted")
         compactor.save_draft(app_id, to, subject, body)
         say(text=f"Draft for {to}: {subject}", blocks=_approval_blocks(app_id, to, subject, body))
@@ -327,9 +385,9 @@ def handle_draft_job_email(ack, body, client, respond):
         if not row:
             return
         jd_context = _crawl_context(row["url"], f"{row['role']} at {row['company']}")
-        subject = f"Application: {row['role']} at {row['company']}"
+        subject_hint = f"{row['role']} - {row['company']}"
         recipient = row.get("recipient") or "set-recipient@company.com"
-        draft_body = _draft_email(recipient, subject, jd_context)
+        subject, draft_body = _draft_email(recipient, subject_hint, jd_context, site_context=jd_context)
         compactor.save_draft(app_id, recipient, subject, draft_body)
         client.chat_postMessage(
             channel=channel_id,
