@@ -59,7 +59,7 @@ class MemoryCompactor:
                 """
             )
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(applications)").fetchall()}
-            for col in ("recipient", "subject", "draft_body"):
+            for col in ("recipient", "subject", "draft_body", "resume_key"):
                 if col not in cols:
                     conn.execute(f"ALTER TABLE applications ADD COLUMN {col} TEXT DEFAULT ''")
 
@@ -104,15 +104,23 @@ class MemoryCompactor:
         recipient: str,
         subject: str,
         draft_body: str,
+        resume_key: str = "",
     ) -> None:
         with self._connect() as conn:
             conn.execute(
                 """
                 UPDATE applications
-                SET recipient = ?, subject = ?, draft_body = ?, status = 'drafted'
+                SET recipient = ?, subject = ?, draft_body = ?, resume_key = COALESCE(NULLIF(?, ''), resume_key), status = 'drafted'
                 WHERE id = ?
                 """,
-                (recipient, subject, draft_body, app_id),
+                (recipient, subject, draft_body, resume_key, app_id),
+            )
+
+    def update_resume_key(self, app_id: int, resume_key: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE applications SET resume_key = ? WHERE id = ?",
+                (resume_key, app_id),
             )
 
     def get_application(self, app_id: int) -> dict | None:
@@ -177,7 +185,7 @@ class MemoryCompactor:
                 """
             )
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(applications)").fetchall()}
-            for col in ("recipient", "subject", "draft_body"):
+            for col in ("recipient", "subject", "draft_body", "resume_key"):
                 if col not in cols:
                     conn.execute(f"ALTER TABLE applications ADD COLUMN {col} TEXT DEFAULT ''").fetchall()
 
@@ -190,7 +198,7 @@ class MemoryCompactor:
                 """
             )
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(applications)").fetchall()}
-            for col in ("recipient", "subject", "draft_body"):
+            for col in ("recipient", "subject", "draft_body", "resume_key"):
                 if col not in cols:
                     conn.execute(f"ALTER TABLE applications ADD COLUMN {col} TEXT DEFAULT ''").fetchall()
 
@@ -203,7 +211,7 @@ class MemoryCompactor:
                 """
             )
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(applications)").fetchall()}
-            for col in ("recipient", "subject", "draft_body"):
+            for col in ("recipient", "subject", "draft_body", "resume_key"):
                 if col not in cols:
                     conn.execute(f"ALTER TABLE applications ADD COLUMN {col} TEXT DEFAULT ''").fetchall()
 

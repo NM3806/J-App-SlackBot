@@ -1,5 +1,6 @@
 import json
 import os
+import re
 from pathlib import Path
 from dotenv import load_dotenv
 from slack_bolt import App
@@ -23,21 +24,46 @@ mailer = GmailMailer()
 filler = FormFiller(router=router)
 
 
-def _resume_path() -> str | None:
-    path = (shield.vault.get("resume_path") or "").strip()
-    if path and Path(path).exists():
-        return path
-    return None
+def _resume_pool() -> dict[str, str]:
+    pool = shield.vault.get("resumes")
+    if isinstance(pool, dict) and pool:
+        return {str(k): str(v).strip() for k, v in pool.items() if str(v).strip()}
+    single = (shield.vault.get("resume_path") or "").strip()
+    return {"default": single} if single else {}
+
+
+def _resolve_resume_path(resume_key: str = "") -> str | None:
+    pool = _resume_pool()
+    if not pool:
+        return None
+    key = resume_key if resume_key in pool else next(iter(pool))
+    path = pool.get(key, "")
+    return path if path and Path(path).exists() else None
 
 
 def _crawl_context(url: str, fallback: str) -> str:
     if not url:
         return fallback
+    crawled = ""
     try:
         crawled = scraper.crawl_sync(url).strip()
-        return crawled[:6000] if crawled else fallback
     except Exception:
-        return fallback
+        crawled = ""
+
+    head = crawled[:500].lower()
+    is_blocked = "linkedin.com" in url.lower() and (
+        len(crawled) < 200 or "sign in" in head or "join linkedin" in head
+    )
+    if (not crawled or is_blocked):
+        try:
+            hits = scraper.dork_jobs(url, num_results=3)
+            snippets = "\n".join(h.get("description", "") for h in hits if h.get("description"))
+            if snippets.strip():
+                crawled = snippets.strip()
+        except Exception:
+            pass
+
+    return crawled[:6000] if crawled else fallback
 
 
 def _load_persona() -> str:
@@ -61,40 +87,99 @@ def _draft_email(to: str, subject: str, context: str) -> str:
     return router.complete([{"role": "user", "content": prompt}], scrub_pii=True)
 
 
-def _approval_blocks(app_id: int, to: str, subject: str, body: str) -> list[dict]:
+def _draft_from_url(url: str, notes: str = "") -> dict:
+    jd_text = _crawl_context(url, notes or url)
+    emails = re.findall(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", jd_text)
+    found_email = emails[0] if emails else "set-recipient@company.com"
+    persona = _load_persona()
+    memory = compactor.get_recent_context()
+    prompt = (
+        "Extract job details from the posting below and write a concise, tailored application email "
+        "following the style guide. Return ONLY valid JSON with keys: "
+        '{"company": "", "role": "", "recipient": "", "subject": "", "body": ""}. '
+        f'If no recipient email is in the posting, set "recipient" to "{found_email}".\n\n'
+        f"Persona:\n{persona}\n\n"
+        f"Memory:\n{memory}\n\n"
+        f"Extra Notes: {notes}\n"
+        f"Job URL: {url}\n"
+        f"Job Posting Content:\n{jd_text}"
+    )
+    raw = router.complete([{"role": "user", "content": prompt}], scrub_pii=True).strip()
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.DOTALL).strip()
+    try:
+        data = json.loads(cleaned)
+        return {
+            "company": str(data.get("company") or "Unknown"),
+            "role": str(data.get("role") or "Role"),
+            "recipient": str(data.get("recipient") or found_email),
+            "subject": str(data.get("subject") or "Job Application"),
+            "body": str(data.get("body") or raw),
+        }
+    except Exception:
+        return {
+            "company": "Unknown",
+            "role": "Role",
+            "recipient": found_email,
+            "subject": "Job Application",
+            "body": raw,
+        }
+
+
+def _approval_blocks(app_id: int, to: str, subject: str, body: str, resume_key: str = "") -> list[dict]:
     payload = json.dumps({"app_id": app_id})
+    pool = _resume_pool()
+    active_key = resume_key if resume_key in pool else (next(iter(pool)) if pool else "none")
+    elements: list[dict] = [
+        {
+            "type": "button",
+            "text": {"type": "plain_text", "text": "Approve & Send"},
+            "style": "primary",
+            "action_id": "approve_send_email",
+            "value": payload,
+        },
+        {
+            "type": "button",
+            "text": {"type": "plain_text", "text": "Edit"},
+            "action_id": "edit_email_draft",
+            "value": payload,
+        },
+        {
+            "type": "button",
+            "text": {"type": "plain_text", "text": "Reject"},
+            "style": "danger",
+            "action_id": "reject_email_draft",
+            "value": payload,
+        },
+    ]
+    if pool:
+        options = [
+            {
+                "text": {"type": "plain_text", "text": k},
+                "value": json.dumps({"app_id": app_id, "key": k}),
+            }
+            for k in pool
+        ]
+        initial = next((o for o in options if o["text"]["text"] == active_key), options[0])
+        elements.append(
+            {
+                "type": "static_select",
+                "action_id": "select_resume",
+                "placeholder": {"type": "plain_text", "text": "Select Resume"},
+                "initial_option": initial,
+                "options": options,
+            }
+        )
     return [
         {
             "type": "section",
             "text": {
                 "type": "mrkdwn",
-                "text": f"*To:* `{to}`\n*Subject:* {subject}\n\n{body}",
+                "text": f"*To:* `{to}`\n*Subject:* {subject}\n*Resume:* `{active_key}`\n\n{body}",
             },
         },
         {
             "type": "actions",
-            "elements": [
-                {
-                    "type": "button",
-                    "text": {"type": "plain_text", "text": "Approve & Send"},
-                    "style": "primary",
-                    "action_id": "approve_send_email",
-                    "value": payload,
-                },
-                {
-                    "type": "button",
-                    "text": {"type": "plain_text", "text": "Edit"},
-                    "action_id": "edit_email_draft",
-                    "value": payload,
-                },
-                {
-                    "type": "button",
-                    "text": {"type": "plain_text", "text": "Reject"},
-                    "style": "danger",
-                    "action_id": "reject_email_draft",
-                    "value": payload,
-                },
-            ],
+            "elements": elements,
         },
     ]
 
@@ -166,6 +251,22 @@ def handle_discover(ack, respond, say, command, client):
         _post_error(client, channel_id, respond, exc)
 
 
+def _handle_url_draft(url: str, notes: str, say) -> None:
+    draft = _draft_from_url(url, notes)
+    app_id = compactor.log_application(
+        company=draft["company"],
+        role=draft["role"],
+        url=url,
+        source="url",
+        status="drafted",
+    )
+    compactor.save_draft(app_id, draft["recipient"], draft["subject"], draft["body"])
+    say(
+        text=f"Draft for {draft['company']} — {draft['role']}",
+        blocks=_approval_blocks(app_id, draft["recipient"], draft["subject"], draft["body"]),
+    )
+
+
 @app.command("/draft")
 def handle_draft(ack, respond, say, command, client):
     ack()
@@ -173,8 +274,12 @@ def handle_draft(ack, respond, say, command, client):
     try:
         raw = (command.get("text") or "").strip()
         parts = [p.strip() for p in raw.split("|")]
+        if parts and parts[0].startswith(("http://", "https://")):
+            notes = " | ".join(parts[1:]) if len(parts) > 1 else ""
+            _handle_url_draft(parts[0], notes, say)
+            return
         if len(parts) < 3:
-            respond("Usage: `/draft recipient@example.com | Subject | Role or company context`")
+            respond("Usage: `/draft <url>` or `/draft recipient@example.com | Subject | Context`")
             return
 
         to, subject, context = parts[0], parts[1], " | ".join(parts[2:])
@@ -186,7 +291,7 @@ def handle_draft(ack, respond, say, command, client):
         _post_error(client, channel_id, respond, exc)
 
 
-@app.command("/status")
+@app.command("/appstas")
 def handle_status(ack, respond, command, client):
     ack()
     try:
@@ -235,6 +340,30 @@ def handle_draft_job_email(ack, body, client, respond):
         _post_error(client, channel_id, respond, exc)
 
 
+@app.action("select_resume")
+def handle_select_resume(ack, body, client, respond):
+    ack()
+    channel_id = body.get("channel", {}).get("id")
+    try:
+        selected = json.loads(body["actions"][0]["selected_option"]["value"])
+        app_id, key = selected["app_id"], selected["key"]
+        compactor.update_resume_key(app_id, key)
+        row = compactor.get_application(app_id)
+        if not row:
+            return
+        blocks = _approval_blocks(app_id, row["recipient"], row["subject"], row["draft_body"], key)
+        msg_ts = body.get("message", {}).get("ts")
+        if msg_ts:
+            client.chat_update(
+                channel=channel_id,
+                ts=msg_ts,
+                text=f"Draft for {row['recipient']}: {row['subject']}",
+                blocks=blocks,
+            )
+    except Exception as exc:
+        _post_error(client, channel_id, respond, exc)
+
+
 @app.action("approve_send_email")
 def handle_approve_send(ack, body, client, respond):
     ack()
@@ -248,7 +377,7 @@ def handle_approve_send(ack, body, client, respond):
             to=row["recipient"],
             subject=row["subject"],
             body=row["draft_body"],
-            attachment_path=_resume_path(),
+            attachment_path=_resolve_resume_path(row.get("resume_key", "")),
             approved=True,
         )
         compactor.update_application_status(app_id, "applied")
@@ -322,6 +451,16 @@ def handle_edit_modal(ack, body, client, respond):
                     },
                     {
                         "type": "input",
+                        "block_id": "subject_block",
+                        "label": {"type": "plain_text", "text": "Subject"},
+                        "element": {
+                            "type": "plain_text_input",
+                            "action_id": "subject_input",
+                            "initial_value": row["subject"],
+                        },
+                    },
+                    {
+                        "type": "input",
                         "block_id": "body_block",
                         "label": {"type": "plain_text", "text": "Email Body"},
                         "element": {
@@ -345,24 +484,31 @@ def handle_edited_submission(ack, body, client):
     try:
         values = body["view"]["state"]["values"]
         edited_recipient = values["recipient_block"]["recipient_input"]["value"]
+        edited_subject = values["subject_block"]["subject_input"]["value"]
         edited_body = values["body_block"]["body_input"]["value"]
         row = compactor.get_application(meta["app_id"])
         if not row:
             return
         compactor.log_style_delta(row["draft_body"], edited_body, note="Slack modal edit")
-        compactor.save_draft(meta["app_id"], edited_recipient, row["subject"], edited_body)
-        blocks = _approval_blocks(meta["app_id"], edited_recipient, row["subject"], edited_body)
+        compactor.save_draft(meta["app_id"], edited_recipient, edited_subject, edited_body)
+        blocks = _approval_blocks(
+            meta["app_id"],
+            edited_recipient,
+            edited_subject,
+            edited_body,
+            row.get("resume_key", ""),
+        )
         if meta.get("message_ts"):
             client.chat_update(
                 channel=meta["channel_id"],
                 ts=meta["message_ts"],
-                text=f"Draft for {edited_recipient}: {row['subject']}",
+                text=f"Draft for {edited_recipient}: {edited_subject}",
                 blocks=blocks,
             )
         else:
             client.chat_postMessage(
                 channel=meta["channel_id"],
-                text=f"Draft for {edited_recipient}: {row['subject']}",
+                text=f"Draft for {edited_recipient}: {edited_subject}",
                 blocks=blocks,
             )
     except Exception as exc:
@@ -382,7 +528,7 @@ def handle_fill_form(ack, body, client, respond):
         result = filler.fill(
             url=row["url"],
             job_context=jd_context,
-            resume_path=_resume_path(),
+            resume_path=_resolve_resume_path(row.get("resume_key", "")),
         )
         for q, a in result["custom"].items():
             compactor.log_qa(q, a, company=row["company"])

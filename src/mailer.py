@@ -1,4 +1,6 @@
 import base64
+import mimetypes
+import re
 from email.message import EmailMessage
 from pathlib import Path
 from google.auth.transport.requests import Request
@@ -38,6 +40,11 @@ class GmailMailer:
 
         return build("gmail", "v1", credentials=creds)
 
+    def _clean_subject(self, subject: str) -> str:
+        cleaned = re.sub(r"^(?:subject\s*:\s*)+", "", subject.strip(), flags=re.IGNORECASE)
+        cleaned = re.sub(r"[*_`#]+", "", cleaned).replace("\r", " ").replace("\n", " ")
+        return cleaned.strip()
+
     def build_message(
         self,
         to: str,
@@ -46,17 +53,19 @@ class GmailMailer:
         attachment_path: str | None = None,
     ) -> dict:
         msg = EmailMessage()
-        msg["To"] = to
-        msg["Subject"] = subject
+        msg["To"] = to.strip()
+        msg["Subject"] = self._clean_subject(subject)
         msg.set_content(body)
 
         if attachment_path:
             path = Path(attachment_path)
             if path.exists():
+                mime_type, _ = mimetypes.guess_type(str(path))
+                maintype, subtype = (mime_type or "application/octet-stream").split("/", 1)
                 msg.add_attachment(
                     path.read_bytes(),
-                    maintype="application",
-                    subtype="octet-stream",
+                    maintype=maintype,
+                    subtype=subtype,
                     filename=path.name,
                 )
 

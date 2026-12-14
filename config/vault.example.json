@@ -11,6 +11,11 @@
   "github": "https://github.com/janedoe",
   "portfolio": "https://janedoe.dev",
   "leetcode": "https://leetcode.com/u/janedoe",
-  "resume_path": "persona/resume.pdf"
+  "resume_path": "persona/resume.pdf",
+  "resumes": {
+    "sde": "persona/resume_sde.pdf",
+    "aiml": "persona/resume_aiml.pdf",
+    "cpp": "persona/resume_cpp.pdf"
+  }
 }
 
