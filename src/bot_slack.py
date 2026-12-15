@@ -6,7 +6,7 @@ from dotenv import load_dotenv
 from slack_bolt import App
 from slack_bolt.adapter.socket_mode import SocketModeHandler
 from src.compactor import MemoryCompactor
-from src.form_filler import FormFiller
+from src.form_prep import FormPrep
 from src.llm_router import LLMRouter
 from src.mailer import GmailMailer
 from src.pii_shield import PIIShield
@@ -21,15 +21,23 @@ router = LLMRouter(shield=shield)
 compactor = MemoryCompactor(router=router)
 scraper = JobScraper()
 mailer = GmailMailer()
-filler = FormFiller(router=router)
+form_prep = FormPrep(router=router, scraper=scraper)
 
 
 def _resume_pool() -> dict[str, str]:
     pool = shield.vault.get("resumes")
     if isinstance(pool, dict) and pool:
-        return {str(k): str(v).strip() for k, v in pool.items() if str(v).strip()}
+        valid = {str(k): str(v).strip() for k, v in pool.items() if str(v).strip() and Path(str(v).strip()).exists()}
+        if valid:
+            return valid
     single = (shield.vault.get("resume_path") or "").strip()
-    return {"default": single} if single else {}
+    if single and Path(single).exists():
+        return {"default": single}
+    discovered = {}
+    for pdf in sorted(Path("persona").glob("*.pdf")):
+        label = pdf.stem.removeprefix("resume_") or pdf.stem
+        discovered[label] = str(pdf)
+    return discovered
 
 
 def _resolve_resume_path(resume_key: str = "") -> str | None:
@@ -120,8 +128,8 @@ def _draft_email(
     persona = _load_persona()
     style_deltas = _load_style_deltas()
     prompt = (
-        "Draft a tailored job application email strictly following the 6-block email template "
-        "in the style guide. Never mention any other company outside the target company. "
+        "Draft a concise, natural, conversational job application email in the candidate's voice "
+        "matching the style guide and reference example. Avoid rigid boilerplate or mentioning any other company. "
         'Return ONLY valid JSON: {"subject": "<Role> - <Full Name>", "body": "..."}. '
         "Do not put 'Subject:' or markdown in the subject field.\n\n"
         f"Persona & Style Guide:\n{persona}\n\n"
@@ -148,9 +156,9 @@ def _draft_from_url(url: str, notes: str = "") -> dict:
     persona = _load_persona()
     style_deltas = _load_style_deltas()
     prompt = (
-        "Extract job details from the posting below and write a tailored application email "
-        "strictly following the 6-block email template in the style guide. "
-        "Never mention any other company outside the target company. "
+        "Extract job details from the posting below and write a concise, natural, conversational application email "
+        "in the candidate's voice matching the style guide and reference example. "
+        "Avoid rigid boilerplate or mentioning any other company. "
         'Return ONLY valid JSON: {"company": "", "role": "", "recipient": "", "subject": "<Role> - <Full Name>", "body": ""}. '
         "Do not put 'Subject:' or markdown in the subject field. "
         f'If no recipient email is in the posting, set "recipient" to "{found_email}".\n\n'
@@ -288,8 +296,8 @@ def handle_discover(ack, respond, say, command, client):
                     "elements": [
                         {
                             "type": "button",
-                            "text": {"type": "plain_text", "text": "Fill Form"},
-                            "action_id": "fill_job_form",
+                            "text": {"type": "plain_text", "text": "Prep Form"},
+                            "action_id": "prep_job_form",
                             "value": meta,
                         },
                         {
@@ -431,11 +439,14 @@ def handle_approve_send(ack, body, client, respond):
         row = compactor.get_application(app_id)
         if not row:
             return
+        attachment_path = _resolve_resume_path(row.get("resume_key", ""))
+        if not attachment_path:
+            raise FileNotFoundError("No valid resume PDF found in config/vault.json or persona/*.pdf")
         mailer.send_email(
             to=row["recipient"],
             subject=row["subject"],
             body=row["draft_body"],
-            attachment_path=_resolve_resume_path(row.get("resume_key", "")),
+            attachment_path=attachment_path,
             approved=True,
         )
         compactor.update_application_status(app_id, "applied")
@@ -573,8 +584,42 @@ def handle_edited_submission(ack, body, client):
         _post_error(client, meta.get("channel_id"), None, exc)
 
 
-@app.action("fill_job_form")
-def handle_fill_form(ack, body, client, respond):
+def _format_prep_result(title: str, result: dict) -> str:
+    lines = [f"*Form Prep: {title}*"]
+    std = result.get("standard_fields") or {}
+    if std:
+        lines.append("\n*Standard Fields:*")
+        for k, v in std.items():
+            lines.append(f"• *{k}:* `{v}`")
+    custom = result.get("custom_qa") or []
+    if custom:
+        lines.append("\n*Custom Q&A:*")
+        for item in custom:
+            lines.append(f"*Q:* {item['question']}\n```{item['answer']}```")
+    if not std and not custom:
+        lines.append("No form fields detected. Try pasting the questions directly with `/prep`.")
+    return "\n".join(lines)[:3800]
+
+
+@app.command("/prep")
+def handle_prep(ack, respond, say, command, client):
+    ack()
+    channel_id = command.get("channel_id")
+    try:
+        raw = (command.get("text") or "").strip()
+        if not raw:
+            respond("Usage: `/prep <form-url>` or `/prep question 1\\nquestion 2`")
+            return
+        result = form_prep.prepare(raw)
+        for item in result.get("custom_qa") or []:
+            compactor.log_qa(item["question"], item["answer"])
+        say(text=_format_prep_result("Application Form", result))
+    except Exception as exc:
+        _post_error(client, channel_id, respond, exc)
+
+
+@app.action("prep_job_form")
+def handle_prep_form(ack, body, client, respond):
     ack()
     channel_id = body.get("channel", {}).get("id")
     try:
@@ -583,17 +628,12 @@ def handle_fill_form(ack, body, client, respond):
         if not row or not row.get("url"):
             return
         jd_context = _crawl_context(row["url"], f"{row['role']} at {row['company']}")
-        result = filler.fill(
-            url=row["url"],
-            job_context=jd_context,
-            resume_path=_resolve_resume_path(row.get("resume_key", "")),
-        )
-        for q, a in result["custom"].items():
-            compactor.log_qa(q, a, company=row["company"])
-        compactor.update_application_status(app_id, "applied")
+        result = form_prep.prepare(row["url"], company_context=jd_context)
+        for item in result.get("custom_qa") or []:
+            compactor.log_qa(item["question"], item["answer"], company=row["company"])
         client.chat_postMessage(
             channel=channel_id,
-            text=f"Filled form for *{row['role']}* ({len(result['static'])} static, {len(result['custom'])} custom fields).",
+            text=_format_prep_result(f"{row['role']} — {row['company']}", result),
         )
     except Exception as exc:
         _post_error(client, channel_id, respond, exc)
