@@ -2,6 +2,7 @@ import json
 import os
 import re
 from pathlib import Path
+from urllib.parse import quote
 from dotenv import load_dotenv
 from slack_bolt import App
 from slack_bolt.adapter.socket_mode import SocketModeHandler
@@ -96,7 +97,14 @@ PERSONAL_EMAIL_DOMAINS = {
 
 def _clean_subject(subject: str) -> str:
     cleaned = re.sub(r"^(?:subject\s*:\s*)+", "", subject.strip(), flags=re.IGNORECASE)
-    cleaned = re.sub(r"[*_`#]+", "", cleaned).replace("\r", " ").replace("\n", " ")
+    cleaned = re.sub(r"[*_`#{}]+", "", cleaned).replace("\r", " ").replace("\n", " ")
+    return cleaned.strip()
+
+
+def _clean_body(body: str) -> str:
+    cleaned = re.sub(r"\{\*\*(.*?)\*\*\}", r"\1", body)
+    cleaned = re.sub(r"\*\*(.*?)\*\*", r"\1", cleaned)
+    cleaned = re.sub(r"^#{1,6}\s+", "", cleaned, flags=re.MULTILINE)
     return cleaned.strip()
 
 
@@ -143,10 +151,10 @@ def _draft_email(
     try:
         data = _parse_json_response(raw)
         clean_subj = _clean_subject(str(data.get("subject") or subject_hint))
-        body = str(data.get("body") or raw).strip()
+        body = _clean_body(str(data.get("body") or raw))
         return clean_subj, body
     except Exception:
-        return _clean_subject(subject_hint), raw
+        return _clean_subject(subject_hint), _clean_body(raw)
 
 
 def _draft_from_url(url: str, notes: str = "") -> dict:
@@ -176,7 +184,7 @@ def _draft_from_url(url: str, notes: str = "") -> dict:
             "role": str(data.get("role") or "Role"),
             "recipient": str(data.get("recipient") or found_email),
             "subject": _clean_subject(str(data.get("subject") or "Job Application")),
-            "body": str(data.get("body") or raw).strip(),
+            "body": _clean_body(str(data.get("body") or raw)),
         }
     except Exception:
         return {
@@ -184,14 +192,22 @@ def _draft_from_url(url: str, notes: str = "") -> dict:
             "role": "Role",
             "recipient": found_email,
             "subject": "Job Application",
-            "body": raw,
+            "body": _clean_body(raw),
         }
+
+
+def _gmail_compose_url(to: str, subject: str, body: str) -> str:
+    return (
+        "https://mail.google.com/mail/?view=cm&fs=1"
+        f"&to={quote(to)}&su={quote(subject)}&body={quote(body[:1500])}"
+    )
 
 
 def _approval_blocks(app_id: int, to: str, subject: str, body: str, resume_key: str = "") -> list[dict]:
     payload = json.dumps({"app_id": app_id})
     pool = _resume_pool()
     active_key = resume_key if resume_key in pool else (next(iter(pool)) if pool else "none")
+    resume_label = f"`{active_key}` (`{Path(pool[active_key]).name}`)" if active_key in pool else "`none`"
     elements: list[dict] = [
         {
             "type": "button",
@@ -205,6 +221,12 @@ def _approval_blocks(app_id: int, to: str, subject: str, body: str, resume_key: 
             "text": {"type": "plain_text", "text": "Edit"},
             "action_id": "edit_email_draft",
             "value": payload,
+        },
+        {
+            "type": "button",
+            "text": {"type": "plain_text", "text": "Open in Gmail"},
+            "action_id": "open_in_gmail",
+            "url": _gmail_compose_url(to, subject, body),
         },
         {
             "type": "button",
@@ -237,11 +259,12 @@ def _approval_blocks(app_id: int, to: str, subject: str, body: str, resume_key: 
             "type": "section",
             "text": {
                 "type": "mrkdwn",
-                "text": f"*To:* `{to}`\n*Subject:* {subject}\n*Resume:* `{active_key}`\n\n{body}",
+                "text": f"*To:* `{to}`\n*Subject:* {subject}\n*Resume:* {resume_label}\n\n{body}",
             },
         },
         {
             "type": "actions",
+            "block_id": f"draft_actions_{app_id}_{active_key}",
             "elements": elements,
         },
     ]
@@ -323,10 +346,11 @@ def _handle_url_draft(url: str, notes: str, say) -> None:
         source="url",
         status="drafted",
     )
-    compactor.save_draft(app_id, draft["recipient"], draft["subject"], draft["body"])
+    default_key = next(iter(_resume_pool()), "")
+    compactor.save_draft(app_id, draft["recipient"], draft["subject"], draft["body"], default_key)
     say(
         text=f"Draft for {draft['company']} — {draft['role']}",
-        blocks=_approval_blocks(app_id, draft["recipient"], draft["subject"], draft["body"]),
+        blocks=_approval_blocks(app_id, draft["recipient"], draft["subject"], draft["body"], default_key),
     )
 
 
@@ -350,9 +374,10 @@ def handle_draft(ack, respond, say, command, client):
         site_url = url_match.group(0) if url_match else _company_url_from_email(to)
         site_context = _crawl_context(site_url, "") if site_url else ""
         subject, body = _draft_email(to, subject_hint, context, site_context=site_context)
+        default_key = next(iter(_resume_pool()), "")
         app_id = compactor.log_application(company=to, role=subject, source="email", status="drafted")
-        compactor.save_draft(app_id, to, subject, body)
-        say(text=f"Draft for {to}: {subject}", blocks=_approval_blocks(app_id, to, subject, body))
+        compactor.save_draft(app_id, to, subject, body, default_key)
+        say(text=f"Draft for {to}: {subject}", blocks=_approval_blocks(app_id, to, subject, body, default_key))
     except Exception as exc:
         _post_error(client, channel_id, respond, exc)
 
@@ -396,11 +421,12 @@ def handle_draft_job_email(ack, body, client, respond):
         subject_hint = f"{row['role']} - {row['company']}"
         recipient = row.get("recipient") or "set-recipient@company.com"
         subject, draft_body = _draft_email(recipient, subject_hint, jd_context, site_context=jd_context)
-        compactor.save_draft(app_id, recipient, subject, draft_body)
+        default_key = next(iter(_resume_pool()), "")
+        compactor.save_draft(app_id, recipient, subject, draft_body, default_key)
         client.chat_postMessage(
             channel=channel_id,
             text=f"Draft for {row['role']}",
-            blocks=_approval_blocks(app_id, recipient, subject, draft_body),
+            blocks=_approval_blocks(app_id, recipient, subject, draft_body, default_key),
         )
     except Exception as exc:
         _post_error(client, channel_id, respond, exc)
@@ -430,6 +456,11 @@ def handle_select_resume(ack, body, client, respond):
         _post_error(client, channel_id, respond, exc)
 
 
+@app.action("open_in_gmail")
+def handle_open_in_gmail(ack):
+    ack()
+
+
 @app.action("approve_send_email")
 def handle_approve_send(ack, body, client, respond):
     ack()
@@ -450,16 +481,17 @@ def handle_approve_send(ack, body, client, respond):
             approved=True,
         )
         compactor.update_application_status(app_id, "applied")
+        sent_msg = f"Sent to {row['recipient']} ({row['subject']}) — attached `{Path(attachment_path).name}`"
         msg_ts = body.get("message", {}).get("ts")
         if msg_ts:
             client.chat_update(
                 channel=channel_id,
                 ts=msg_ts,
-                text=f"Sent to {row['recipient']} ({row['subject']})",
+                text=sent_msg,
                 blocks=[],
             )
         else:
-            respond(text=f"Sent to {row['recipient']} ({row['subject']})", replace_original=True)
+            respond(text=sent_msg, replace_original=True)
     except Exception as exc:
         _post_error(client, channel_id, respond, exc)
 

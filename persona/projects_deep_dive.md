@@ -12,17 +12,17 @@
 - **Impact:** Verified via k6 load testing to process 2,989 concurrent jobs with 0 dropped requests and an 11.3ms p95 ingestion latency.
 - **Links:** [GitHub](https://github.com/NM3806/Distributed-Job-Queue-System) | [Live](https://djqs-dashbo.vercel.app/)
 
-## Privacy Audit of Federated EEG Emotion Decoding (B.Tech Major Project)
-- **Problem:** Federated learning on physiological EEG signals is assumed to preserve privacy, yet shared gradient updates remain vulnerable to subject re-identification attacks.
-- **Architecture:** Implemented a PyTorch and EEGNet federated training pipeline comparing FedAvg and FedBS across the DEAP dataset (`FL-Cuda` / `major-project-deap`), paired with gradient-inversion/membership inference evaluation and client-level Differential Privacy (DP) noise injection.
-- **Impact:** Demonstrated subject re-identification attack accuracy of 72.22%–93.61% under standard federated aggregation and reduced attack success to 9.72% using client-level differential privacy.
-- **Links:** [GitHub](https://github.com/NM3806/FL-Cuda/tree/major-project-deap)
-
 ## Chat With Your Notes (RAG)
 - **Problem:** Searching across large collections of multi-PDF academic notes manually is slow and prone to hallucinated answers without verifiable source grounding.
 - **Architecture:** Python and Streamlit retrieval-augmented generation pipeline utilizing local embeddings (`BAAI/bge-small-en-v1.5` via `fastembed`), NumPy cosine-similarity vector search, `pypdf` chunking, and Groq LLM inference.
 - **Impact:** Delivers low-latency, locally embedded semantic search over multi-PDF repositories with inline page-level citations.
 - **Links:** [GitHub](https://github.com/NM3806/ChatWithNotes) | [Live](https://chat-with-notes-nm3806.streamlit.app/)
+
+## Privacy Audit of Federated EEG Emotion Decoding (B.Tech Major Project)
+- **Problem:** Federated learning on physiological EEG signals is assumed to preserve privacy, yet shared gradient updates remain vulnerable to subject re-identification attacks.
+- **Architecture:** Implemented a PyTorch and EEGNet federated training pipeline comparing FedAvg and FedBS across the DEAP dataset (`FL-Cuda` / `major-project-deap`), paired with gradient-inversion/membership inference evaluation and client-level Differential Privacy (DP) noise injection.
+- **Impact:** Demonstrated subject re-identification attack accuracy of 72.22%–93.61% under standard federated aggregation and reduced attack success to 9.72% using client-level differential privacy.
+- **Links:** [GitHub](https://github.com/NM3806/FL-Cuda/tree/major-project-deap)
 
 ## SOLMate
 - **Problem:** Managing multiple Solana SPL tokens across wallets requires fragmented CLI commands or sluggish dApp interfaces.
