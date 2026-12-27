@@ -1,0 +1,58 @@
+{
+  "display_information": {
+    "name": "J-App"
+  },
+  "features": {
+    "bot_user": {
+      "display_name": "J-App",
+      "always_online": true
+    },
+    "slash_commands": [
+      {
+        "command": "/discover",
+        "description": "Discover matching jobs",
+        "usage_hint": "role | location",
+        "should_escape": false
+      },
+      {
+        "command": "/draft",
+        "description": "Draft tailored application email from recipient or URL",
+        "usage_hint": "url OR email | subject | context",
+        "should_escape": false
+      },
+      {
+        "command": "/prep",
+        "description": "Analyze form URL or questions and generate answers",
+        "usage_hint": "form-url OR pasted questions",
+        "should_escape": false
+      },
+      {
+        "command": "/appstas",
+        "description": "Show tracked application status counts",
+        "should_escape": false
+      },
+      {
+        "command": "/compact",
+        "description": "Compact SQLite memory into markdown files",
+        "should_escape": false
+      }
+    ]
+  },
+  "oauth_config": {
+    "scopes": {
+      "bot": [
+        "commands",
+        "chat:write"
+      ]
+    }
+  },
+  "settings": {
+    "interactivity": {
+      "is_enabled": true
+    },
+    "org_deploy_enabled": false,
+    "socket_mode_enabled": true,
+    "token_rotation_enabled": false
+  }
+}
+

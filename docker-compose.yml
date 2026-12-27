@@ -1,0 +1,15 @@
+services:
+  job-agent:
+    build: .
+    container_name: job-agent
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - ./memory:/app/memory
+      - ./resumes:/app/resumes
+      - ./config/vault.json:/app/config/vault.json:ro
+      - ./persona/master_resume.md:/app/persona/master_resume.md:ro
+      - ./credentials.json:/app/credentials.json:ro
+      - ./token.json:/app/token.json
+

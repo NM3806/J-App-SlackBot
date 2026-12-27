@@ -1,57 +1,45 @@
 # Job Application AI Agent
 
-Slack-controlled job discovery, drafting, and application automation on a zero-cost multi-LLM stack.
+Slack-controlled job discovery, drafting, and form-prep agent on a zero-cost multi-LLM stack.
 
-## Setup
+## Docker Setup (Ubuntu / GCP e2-micro)
 
 ```bash
-python -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
-python -m spacy download en_core_web_lg
-playwright install chromium
+cp .env.example .env
 cp config/vault.example.json config/vault.json
+cp persona/master_resume.example.md persona/master_resume.md
+mkdir -p memory resumes
+touch token.json
+docker compose up -d --build
 ```
 
-Create `.env` with:
-- `SLACK_BOT_TOKEN`
-- `SLACK_APP_TOKEN`
-- `GEMINI_API_KEY`
-- `GROQ_API_KEY`
-- `OPENROUTER_API_KEY`
-- `TAVILY_API_KEY` or `SERPER_API_KEY`
-
-Place Gmail OAuth2 `credentials.json` in the project root, then run:
+View logs:
 
 ```bash
-python -m src.bot_slack
+docker compose logs -f job-agent
 ```
+
+## Required Secrets
+
+- `.env`: `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `TAVILY_API_KEY` or `SERPER_API_KEY`
+- `config/vault.json`: local PII fields and `resumes` paths
+- `persona/master_resume.md`: local resume markdown
+- `credentials.json` & `token.json`: Gmail OAuth2 client secrets and token (generate `token.json` locally before copying to headless VM)
+
+## Slack App
+
+Import [slack_manifest.json](slack_manifest.json) at `api.slack.com/apps` -> **Create New App** -> **From a manifest**, then enable Socket Mode and generate `SLACK_APP_TOKEN` (`connections:write`).
 
 ## Architecture
 
 ```
 .
-├── config/
-│   ├── models.yaml           # litellm fallback chain (Gemini -> Groq -> OpenRouter)
-│   ├── vault.example.json    # PII vault template
-│   └── vault.json            # local PII values (gitignored)
-├── memory/
-│   ├── agent_memory.db       # SQLite store (gitignored)
-│   ├── application_tracker.md
-│   ├── approved_qa_bank.md
-│   └── style_deltas.md
-├── persona/
-│   ├── master_resume.md      # local resume with PII (gitignored)
-│   ├── projects_deep_dive.md
-│   ├── style_guide.md
-│   └── ideologies.md
-└── src/
-    ├── pii_shield.py         # vault + Presidio {{TOKEN}} scrubbing & local rehydration
-    ├── llm_router.py         # litellm fallback router with PII shield
-    ├── scraper.py            # jobspy + Tavily/Serper dorking + crawl4ai
-    ├── mailer.py             # approval-gated Gmail API sender
-    ├── form_filler.py        # headed Playwright vault + LLM form filler
-    ├── compactor.py          # SQLite + apscheduler 60-day markdown compaction
-    └── bot_slack.py          # slack-bolt Socket Mode & Block Kit approval workflows
+├── config/       (models.yaml, vault.example.json, vault.json)
+├── memory/       (agent_memory.db, application_tracker.md, approved_qa_bank.md, style_deltas.md)
+├── persona/      (master_resume.example.md, master_resume.md, projects_deep_dive.md, style_guide.md, ideologies.md)
+├── resumes/      (PDF resumes mounted into /app/resumes)
+├── src/          (pii_shield.py, llm_router.py, scraper.py, mailer.py, form_prep.py, compactor.py, bot_slack.py)
+├── Dockerfile
+├── docker-compose.yml
+└── slack_manifest.json
 ```
-
